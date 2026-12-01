@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
 
 import packageJson from '../../package.json';
 import voiceRuntimePackageJson from '../../chamber-voice-runtime/package.json';
@@ -10,10 +13,68 @@ import {
 } from '../../config/packaged-renderer.cjs';
 
 describe('packaging scripts', () => {
+  it('isolates Sharp native checks and recovers from Windows staging rename locks', () => {
+    const nativeChecks: string[][] = [];
+    const copies: string[][] = [];
+    runInNewContext(readFileSync('scripts/prepare-sharp-runtime.js', 'utf-8'), {
+      __dirname: path.resolve('scripts'),
+      console: {
+        log: () => undefined,
+        error: (error: unknown) => { throw error; },
+      },
+      process: {
+        platform: 'linux',
+        arch: 'x64',
+        argv: ['node', 'prepare-sharp-runtime.js'],
+        env: {},
+        execPath: process.execPath,
+      },
+      require: Object.assign((id: string) => {
+        if (id === 'node:path') return path;
+        if (id === './prepare-wtd-runtime') {
+          return createRequire(__filename)('../../scripts/prepare-wtd-runtime.js');
+        }
+        if (id === 'node:fs') {
+          return {
+            existsSync: () => true,
+            mkdirSync: () => undefined,
+            copyFileSync: () => undefined,
+            renameSync: (source: string) => {
+              if (source.endsWith('sharp-runtime.new')) {
+                throw Object.assign(new Error('Directory locked'), { code: 'EPERM' });
+              }
+            },
+            cpSync: (source: string, destination: string) => copies.push([source, destination]),
+            rmSync: () => undefined,
+          };
+        }
+        if (id === 'node:child_process') {
+          return {
+            spawnSync: (command: string, args: string[]) => {
+              if (command === process.execPath) {
+                nativeChecks.push(args);
+                runInNewContext(args[1], {
+                  process: { argv: ['node', args[2]] },
+                  require: () => ({ versions: { vips: 'test' } }),
+                });
+              }
+              return { status: 0 };
+            },
+          };
+        }
+        throw new Error(`Unexpected in-process module load: ${id}`);
+      }, { resolve: (id: string) => id }),
+    });
+    expect(nativeChecks).toHaveLength(2);
+    expect(nativeChecks[0][2]).toContain('sharp-runtime.new');
+    expect(nativeChecks[1][2]).toContain('sharp-runtime');
+    expect(copies).toHaveLength(1);
+  });
+
   it('keeps Foundry Local build-only at the root and pinned in the packaged voice runtime', () => {
     expect(packageJson.dependencies).not.toHaveProperty('foundry-local-sdk');
-    expect(packageJson.devDependencies['foundry-local-sdk']).toBe('1.1.0');
-    expect(voiceRuntimePackageJson.dependencies['foundry-local-sdk']).toBe('1.1.0');
+    expect(packageJson.devDependencies['foundry-local-sdk']).toBe('2.5.0');
+    expect(voiceRuntimePackageJson.dependencies['foundry-local-sdk']).toBe('2.5.0');
 
     const prepareVoiceRuntime = readFileSync('scripts/prepare-voice-runtime.js', 'utf-8');
     expect(prepareVoiceRuntime).toContain("process.env.CHAMBER_RELEASE_CHANNEL !== 'insiders'");

@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Refresh desktop and bundled runtime dependencies** — Upgrades Electron and Forge, MSAL, Sharp, and Foundry Local, pairs Electron with a compatible SQLite runtime, refreshes the isolated runtime lockfiles, and applies scoped fixes for vulnerable build-tool dependencies. (#427)
 - **Harden npm dependency supply-chain security** — Remediates production and development audit findings, enforces a seven-day minimum package age, and updates affected Electron smoke coverage.
 
 

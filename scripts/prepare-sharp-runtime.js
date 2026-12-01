@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { promoteDirectory } = require('./prepare-wtd-runtime');
 
 const repoRoot = path.resolve(__dirname, '..');
 const manifestDir = path.join(repoRoot, 'chamber-sharp-runtime');
@@ -91,21 +92,21 @@ function runCommand(command, args, options = {}) {
 
 function validateRuntimeDir(runtimeRoot, targetPlatform, targetArch) {
   const modulesDir = path.join(runtimeRoot, 'node_modules');
-  const sharpEntry = path.join(modulesDir, 'sharp', 'lib', 'index.js');
+  const sharpEntry = require.resolve(path.join(modulesDir, 'sharp'));
   const platformPackageName = getPlatformPackageName(targetPlatform, targetArch);
   const platformPackageJson = path.join(modulesDir, ...platformPackageName.split('/'), 'package.json');
 
-  if (!fs.existsSync(sharpEntry)) {
-    throw new Error(`Packaged sharp entry not found at ${sharpEntry}`);
-  }
   if (!fs.existsSync(platformPackageJson)) {
     throw new Error(`Packaged sharp native package not found at ${platformPackageJson}`);
   }
 
-  const sharp = require(path.join(modulesDir, 'sharp'));
-  if (!sharp.versions?.vips) {
-    throw new Error(`Packaged sharp runtime did not load libvips from ${modulesDir}`);
-  }
+  // Loading native DLLs in this process would lock the directories during promotion.
+  runCommand(process.execPath, ['-e', `
+    const sharp = require(process.argv[1]);
+    if (!sharp.versions?.vips) {
+      throw new Error('Packaged sharp runtime did not load libvips from ' + process.argv[1]);
+    }
+  `, sharpEntry]);
 
   return { modulesDir, sharpEntry, platformPackageName };
 }
@@ -117,27 +118,11 @@ function copyRuntimeManifest(destinationRoot) {
 }
 
 function promoteRuntime(targetPlatform, targetArch) {
-  fs.rmSync(backupDir, { recursive: true, force: true });
-
-  let movedExistingTarget = false;
-  try {
-    if (fs.existsSync(targetDir)) {
-      fs.renameSync(targetDir, backupDir);
-      movedExistingTarget = true;
-    }
-
-    fs.renameSync(stagingDir, targetDir);
-    validateRuntimeDir(targetDir, targetPlatform, targetArch);
-    fs.rmSync(backupDir, { recursive: true, force: true });
-  } catch (error) {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    if (movedExistingTarget && fs.existsSync(backupDir)) {
-      fs.renameSync(backupDir, targetDir);
-    }
-    throw error;
-  } finally {
-    fs.rmSync(stagingDir, { recursive: true, force: true });
-  }
+  promoteDirectory(
+    { stagingDir, targetDir, backupDir },
+    (runtimeRoot) => validateRuntimeDir(runtimeRoot, targetPlatform, targetArch),
+    fs,
+  );
 }
 
 function main() {

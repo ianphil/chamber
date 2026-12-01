@@ -4,6 +4,6 @@
   "version": "0.0.0",
   "description": "Pinned packaged runtime for better-sqlite3, rebuilt against Electron's Node ABI.",
   "dependencies": {
-    "better-sqlite3": "12.10.0"
+    "better-sqlite3": "12.11.1"
   }
 }
