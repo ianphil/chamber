@@ -75,10 +75,6 @@ function materializeRuntimeCommandSymlinks(rootDir) {
   }
 }
 
-function quotePowerShell(value) {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
 function readNvmrcVersion() {
   try {
     const content = fs.readFileSync(path.join(repoRoot, '.nvmrc'), 'utf-8').trim();
@@ -119,24 +115,8 @@ function runCommand(command, args) {
 }
 
 function extractArchive(archivePath, extractDir, ext) {
-  if (ext === 'zip') {
-    const script = [
-      "$ErrorActionPreference = 'Stop'",
-      "$ProgressPreference = 'SilentlyContinue'",
-      `Expand-Archive -LiteralPath ${quotePowerShell(archivePath)} -DestinationPath ${quotePowerShell(extractDir)} -Force`,
-    ].join('; ');
-
-    runCommand('powershell', [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      script,
-    ]);
-    return;
-  }
-
-  runCommand('tar', ['-xzf', archivePath, '-C', extractDir]);
+  const zip = ext === 'zip';
+  runCommand(zip ? 'tar.exe' : 'tar', [zip ? '-xf' : '-xzf', archivePath, '-C', extractDir]);
 }
 
 function promoteRuntime(extractedDir, version) {
