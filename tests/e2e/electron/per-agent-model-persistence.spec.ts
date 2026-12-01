@@ -153,7 +153,7 @@ async function selectModel(page: Page, name: string): Promise<void> {
   const picker = page.getByRole('combobox').first();
   await expect(picker).toBeVisible();
   await picker.click();
-  await page.getByRole('option', { name }).click();
+  await page.getByRole('option', { name, exact: true }).click();
 }
 
 async function expectSelectedModel(page: Page, name: string): Promise<void> {

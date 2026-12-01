@@ -744,9 +744,9 @@ function stopMvpServer(): Promise<void> {
   });
 }
 
-function resolveVoiceWorkerEntry(fileName: 'voiceWorker.js'): string {
+function resolveVoiceWorkerEntry(fileName: 'voiceWorker.cjs'): string {
   // Vite electron-forge plugin emits all `target: 'main'` entries flat into
-  // `.vite/build/`, so the workers live alongside main.js / preload.js — not
+  // `.vite/build/`, so the workers live alongside main.cjs / preload.cjs — not
   // in a `voiceWorker/` subfolder.
   return path.join(__dirname, fileName);
 }
@@ -865,7 +865,7 @@ const createWindow = () => {
     icon: windowIcon,
     backgroundColor: '#09090b',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false, // Required: copilot-sdk IPC uses Node.js APIs via preload; mitigated by contextIsolation:true + nodeIntegration:false
@@ -960,7 +960,7 @@ app.on('ready', async () => {
   setupChatIPC(chatService, mindManager);
   setupConversationHistoryIPC(chatService);
   setupMindIPC(mindManager, chatService, {
-    preloadPath: path.join(__dirname, 'preload.js'),
+    preloadPath: path.join(__dirname, 'preload.cjs'),
     devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL || undefined,
     rendererPath: MAIN_WINDOW_VITE_DEV_SERVER_URL ? undefined : path.join(__dirname, `../renderer/${MAIN_WINDOW_VITE_NAME}/index.html`),
     windowIcon,
@@ -1012,7 +1012,7 @@ app.on('ready', async () => {
       )
       : null;
     const permissions = e2ePermissionOverride ?? electronPermissions;
-    const voiceWorkerPath = resolveVoiceWorkerEntry('voiceWorker.js');
+    const voiceWorkerPath = resolveVoiceWorkerEntry('voiceWorker.cjs');
     const workerPool = new VoiceWorkerPool({
       voiceWorkerPath,
       voiceSdkEntry: voiceRuntime.sdkEntry,

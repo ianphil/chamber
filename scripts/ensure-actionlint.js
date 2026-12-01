@@ -5,10 +5,7 @@
 // and places the binary at `node_modules/.bin/actionlint`. Skips the download
 // when the binary already exists at the pinned version.
 //
-// CI does not use this script — `.github/workflows/governance-check.yml`
-// installs actionlint via the upstream bash downloader. Keeping the local
-// installer separate avoids coupling CI to npm and lets contributors run
-// `npm run lint:yaml` without `brew install actionlint`.
+// Used by `npm run lint:yaml` both locally and in CI.
 //
 // Usage:
 //   node scripts/ensure-actionlint.js
@@ -55,20 +52,13 @@ async function download(url, dest) {
 }
 
 function extract(archivePath, destDir) {
-  if (archivePath.endsWith('.zip')) {
-    const result = spawnSync(
-      'powershell',
-      ['-NoProfile', '-Command', `Expand-Archive -Force -Path '${archivePath}' -DestinationPath '${destDir}'`],
-      { stdio: 'inherit' },
-    );
-    if (result.status !== 0) {
-      throw new Error('[ensure-actionlint] Expand-Archive failed');
-    }
-  } else {
-    const result = spawnSync('tar', ['-xzf', archivePath, '-C', destDir], { stdio: 'inherit' });
-    if (result.status !== 0) {
-      throw new Error('[ensure-actionlint] tar extraction failed');
-    }
+  const zip = archivePath.endsWith('.zip');
+  const result = spawnSync(zip ? 'tar.exe' : 'tar', [zip ? '-xf' : '-xzf', archivePath, '-C', destDir], {
+    stdio: 'inherit',
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`[ensure-actionlint] tar extraction failed (exit ${result.status})`);
   }
 }
 

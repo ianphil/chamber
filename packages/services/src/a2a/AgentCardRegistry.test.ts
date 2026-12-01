@@ -121,11 +121,9 @@ describe('AgentCardRegistry', () => {
       return [];
     }) as unknown as typeof fs.readdirSync);
 
-    vi.mocked(fs.readFileSync).mockImplementation(((p: string) => {
-      if (String(p).endsWith(path.join('commit', 'SKILL.md'))) return '# Commit\nCommits changes to git.';
-      if (String(p).endsWith(path.join('teams', 'SKILL.md'))) return '# Teams\nSend messages via Teams.';
-      return '';
-    }) as typeof fs.readFileSync);
+    vi.mocked(fs.readFileSync)
+      .mockReturnValueOnce('# Commit\nCommits changes to git.')
+      .mockReturnValueOnce('# Teams\nSend messages via Teams.');
 
     registry.register(makeMindContext({ mindPath }));
     const card = registry.getCard('q-123');
