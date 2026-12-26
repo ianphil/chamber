@@ -957,6 +957,72 @@ describe('MindManager', () => {
   });
 
   describe('conversation history', () => {
+    async function resumeWithEvents(events: unknown[]) {
+      const session = createSessionStub();
+      session.getEvents.mockResolvedValue(events);
+      mockCreateSession.mockResolvedValueOnce(session);
+      const mind = await manager.loadMind('/tmp/agents/q');
+      return manager.resumeConversation(mind.mindId, mind.activeSessionId!);
+    }
+
+    it('restores the work log in start order when tools finish out of order', async () => {
+      const { messages } = await resumeWithEvents([
+        { type: 'user.message', data: { messageId: 'u1', content: 'Inspect this project' } },
+        { type: 'assistant.message', data: { messageId: 'draft', content: '' } },
+        { type: 'tool.execution_start', data: { toolCallId: 'a', toolName: 'task' } },
+        {
+          type: 'tool.execution_start',
+          data: { toolCallId: 'b', parentToolCallId: 'a', toolName: 'shell', arguments: '{"command":"pwd"}' },
+        },
+        {
+          type: 'permission.requested',
+          data: { requestId: 'p', permissionRequest: { kind: 'shell', toolCallId: 'b', fullCommandText: 'pwd' } },
+        },
+        { type: 'permission.completed', data: { requestId: 'p', result: { kind: 'denied-by-rules' } } },
+        { type: 'tool.execution_complete', data: { toolCallId: 'b', success: false, error: { message: 'Denied' } } },
+        { type: 'tool.execution_complete', data: { toolCallId: 'a', success: true, result: { content: 'Done' } } },
+        { type: 'assistant.message', timestamp: 42, data: { messageId: 'a1', content: 'Finished.' } },
+      ]);
+
+      expect(messages).toMatchObject([
+        { id: 'u1', role: 'user', blocks: [{ type: 'text', content: 'Inspect this project' }] },
+        {
+          id: 'a1', role: 'assistant', timestamp: 42,
+          blocks: [
+            { type: 'tool_call', toolCallId: 'a', toolName: 'task', status: 'done', output: 'Done' },
+            {
+              type: 'tool_call', toolCallId: 'b', parentToolCallId: 'a', toolName: 'shell',
+              arguments: { command: 'pwd' }, status: 'error', error: 'Denied',
+            },
+            { type: 'permission', requestId: 'p', toolCallId: 'b', kind: 'shell', summary: 'pwd', outcome: 'denied-by-rules' },
+            { type: 'text', content: 'Finished.' },
+          ],
+        },
+      ]);
+    });
+
+    it('keeps work with its own turn and skips malformed or unmatched history events', async () => {
+      const { messages } = await resumeWithEvents([
+        { type: 'user.message', data: { content: 'Check the file' } },
+        { type: 'tool.execution_start', timestamp: 10, data: { toolCallId: 'read', toolName: 'read_file' } },
+        { type: 'tool.execution_complete', data: { toolCallId: 'read', success: true } },
+        { type: 'tool.execution_start', data: { toolCallId: 'interrupted', toolName: 'task' } },
+        { type: 'permission.requested', data: { requestId: 'p', permissionRequest: { kind: 'read' } } },
+        { type: 'user.message', data: { content: 'Hello' } },
+        { type: 'tool.execution_start', data: { toolName: 'missing id' } },
+        { type: 'tool.execution_complete', data: { toolCallId: 'interrupted', success: false } },
+        { type: 'permission.completed', data: { requestId: 'p', result: { kind: 'approved' } } },
+        { type: 'assistant.message', data: { content: 'Hi!' } },
+      ]);
+
+      expect(messages).toMatchObject([
+        { role: 'user' },
+        { role: 'assistant', timestamp: 10, blocks: [{ type: 'tool_call', toolName: 'read_file', status: 'done' }] },
+        { role: 'user' },
+        { role: 'assistant', blocks: [{ type: 'text', content: 'Hi!' }] },
+      ]);
+    });
+
     it('resumes a selected conversation and hydrates messages from the SDK session', async () => {
       const resumedSession = createSessionStub();
       resumedSession.getEvents.mockResolvedValue([
