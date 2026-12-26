@@ -12,6 +12,7 @@ import type { AppConfig, ChamberConversationRecord, ChatMessage, ConversationRes
 import { Logger } from '../logger';
 import type { InternalMindContext, CopilotClient, CopilotSession, Tool, UserInputHandler } from './types';
 import { generateMindId } from './generateMindId';
+import { sessionWorkLog } from './sessionWorkLog';
 import { loadMcpServersFromMindPath } from './mcpConfig';
 import { loadChamberMindConfig } from './chamberMindConfig';
 import type { CopilotClientFactory } from '../sdk/CopilotClientFactory';
@@ -1322,12 +1323,46 @@ export class MindManager extends EventEmitter {
 
   private async getMessagesForSession(session: CopilotSession): Promise<ChatMessage[]> {
     const events = await session.getEvents();
-    return events.flatMap((event, index) => this.mapSessionEventToChatMessage(event, index));
+    const work = sessionWorkLog(events);
+    const messages: ChatMessage[] = [];
+    let pending: ChatMessage | undefined;
+    for (const [index, event] of events.entries()) {
+      const block = work.get(index);
+      if (block) {
+        pending ??= {
+          id: event.id ?? `work-${index}`,
+          role: 'assistant',
+          timestamp: this.sessionEventTimestamp(event.timestamp),
+          blocks: [],
+        };
+        pending.blocks.push(block);
+        continue;
+      }
+      // Work belongs before the next reply, unless this turn ended without one.
+      if (pending && event?.type === 'user.message') {
+        messages.push(pending);
+        pending = undefined;
+      }
+      const message = this.mapSessionEventToChatMessage(event, index);
+      if (!message) continue;
+      if (pending) {
+        message.blocks = [...pending.blocks, ...message.blocks];
+        pending = undefined;
+      }
+      messages.push(message);
+    }
+    if (pending) messages.push(pending);
+    return messages;
   }
 
-  private mapSessionEventToChatMessage(event: unknown, index: number): ChatMessage[] {
-    if (typeof event !== 'object' || event === null) return [];
+  private sessionEventTimestamp(value: unknown): number {
+    return typeof value === 'number' ? value : Date.parse(String(value ?? '')) || Date.now();
+  }
+
+  private mapSessionEventToChatMessage(event: unknown, index: number): ChatMessage | undefined {
+    if (typeof event !== 'object' || event === null) return;
     const record = event as Record<string, unknown>;
+    if (record.type !== 'user.message' && record.type !== 'assistant.message') return;
     const data = typeof record.data === 'object' && record.data !== null
       ? record.data as Record<string, unknown>
       : {};
@@ -1335,20 +1370,13 @@ export class MindManager extends EventEmitter {
     const content = record.type === 'user.message' && rawContent
       ? stripInjectedCurrentDateTimeContext(rawContent)
       : rawContent;
-    if (!content) return [];
-    const timestamp = typeof record.timestamp === 'number'
-      ? record.timestamp
-      : Date.parse(String(record.timestamp ?? '')) || Date.now();
+    if (!content) return;
+    const timestamp = this.sessionEventTimestamp(record.timestamp);
     const id = typeof data.messageId === 'string'
       ? data.messageId
       : `${String(record.type ?? 'session-event')}-${index}`;
-    if (record.type === 'user.message') {
-      return [{ id, role: 'user', blocks: [{ type: 'text', content }], timestamp }];
-    }
-    if (record.type === 'assistant.message') {
-      return [{ id, role: 'assistant', blocks: [{ type: 'text', content }], timestamp }];
-    }
-    return [];
+    const role = record.type === 'user.message' ? 'user' : 'assistant';
+    return { id, role, blocks: [{ type: 'text', content }], timestamp };
   }
 
   private extractMessageContent(data: Record<string, unknown>): string | null {
